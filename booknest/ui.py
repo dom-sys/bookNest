@@ -24,10 +24,66 @@ class App(tk.Tk):
         self.displayed_user = None
         self.page = 0
         self.picture = ''
+        #changed theme colors 
+        # Theme colors — change these values to customize the UI.
+        background = "#F5F0E6"   # Warm cream
+        panel = "#FFFCF5"        # Ivory
+        text = "#352E28"         # Dark brown
+        green = "#42634A"        # Forest green
+
+        self.configure(background=background)
+
         style = ttk.Style(self)
-        style.theme_use('clam')
-        style.configure('TButton', padding=7)
-        style.configure('Treeview', rowheight=30)
+        style.theme_use("clam")
+
+    # Frames and labels
+        style.configure("TFrame", background=background)
+        style.configure("TLabel", background=background, foreground=text)
+
+        # Buttons
+        style.configure(
+        "TButton",
+        background=green,
+        foreground="white",
+          padding=7,
+        )
+        style.map(
+        "TButton",
+        background=[("disabled", "#D8D3C8"), ("active", "#34513B")],
+          foreground=[("disabled", "#68645D")],
+        )
+
+    # Tabs and their surrounding area
+        style.configure("TNotebook", background=background, borderwidth=0)
+        style.configure(
+        "TNotebook.Tab",
+        background="#E4DDCF",
+        foreground=text,
+        padding=(14, 8),
+        )
+        style.map(
+        "TNotebook.Tab",
+        background=[("selected", panel), ("active", "#ECE5D8")],
+        )
+
+    # Catalog table
+        style.configure(
+        "Treeview",
+        background=panel,
+        fieldbackground=panel,
+        foreground=text,
+        rowheight=30,
+        )
+        style.map(
+        "Treeview",
+        background=[("selected", green)],
+        foreground=[("selected", "white")],
+        )
+        style.configure(
+        "Treeview.Heading",
+        background="#E4DDCF",
+        foreground=text,
+        )
         header = ttk.Frame(self, padding=16)
         header.pack(fill='x')
         ttk.Label(header, text='BookNest', font=('TkDefaultFont', 24, 'bold')).pack(side='left')
