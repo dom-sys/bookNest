@@ -16,7 +16,7 @@ class App(tk.Tk):
         self.svc = service
         self.ai = Assistant(service)
         self.title('BookNest • Your local reading room')
-        self.geometry('1180x800')
+        self.geometry('1180x840')
         self.minsize(900, 640)
         self.cart = []
         self.messages = queue.Queue()
@@ -24,32 +24,52 @@ class App(tk.Tk):
         self.displayed_user = None
         self.page = 0
         self.picture = ''
-        style = ttk.Style(self)
-        style.theme_use('clam')
-        style.configure('TButton', padding=7)
-        style.configure('Treeview', rowheight=30)
-        header = ttk.Frame(self, padding=16)
+        self._home_scroll_position = 0.0
+        self._configure_theme()
+
+        header = ttk.Frame(self, padding=(24, 18, 24, 12))
         header.pack(fill='x')
-        ttk.Label(header, text='BookNest', font=('TkDefaultFont', 24, 'bold')).pack(side='left')
-        ttk.Label(header, text='  A local home for books & ideas').pack(side='left')
-        self.identity = ttk.Label(header)
-        self.identity.pack(side='right')
-        controls = ttk.Frame(self, padding=(16, 0))
+
+        brand = ttk.Frame(header)
+        brand.pack(side='left')
+        ttk.Label(brand, text='BookNest', style='Brand.TLabel').pack(anchor='w')
+        ttk.Label(brand, text='A little room for your next adventure',
+                  style='Muted.TLabel').pack(anchor='w', pady=(1, 0))
+        self.identity = ttk.Label(header, style='Identity.TLabel', padding=(14, 9))
+        self.identity.pack(side='right', anchor='center')
+
+        controls = ttk.Frame(self, padding=(24, 0, 24, 8))
         controls.pack(fill='x')
-        for label, action in [('Join BookNest', self.register), ('Face login', self.login),
-                              ('Admin recovery', self.recovery), ('Log out', self.logout)]:
-            ttk.Button(controls, text=label, command=self.guard(action)).pack(side='left', padx=(0, 6))
-        ttk.Button(controls, text='Font +', command=lambda: self.resize_font(1)).pack(side='right')
-        ttk.Button(controls, text='Font −', command=lambda: self.resize_font(-1)).pack(side='right')
+        self.auth_controls = ttk.Frame(controls)
+        self.auth_controls.pack(side='left')
+        self.auth_buttons = {}
+        for key, label, action, button_style in (
+            ('join', 'Join BookNest', self.register, 'TButton'),
+            ('login', 'Face login', self.login, 'Soft.TButton'),
+            ('recovery', 'Admin recovery', self.recovery, 'Quiet.TButton'),
+            ('logout', 'Log out', self.logout, 'Soft.TButton'),
+        ):
+            self.auth_buttons[key] = ttk.Button(
+                self.auth_controls, text=label, style=button_style,
+                command=self.guard(action),
+            )
+        ttk.Button(controls, text='A +', width=5, style='Quiet.TButton',
+                   command=lambda: self.resize_font(1)).pack(side='right')
+        ttk.Button(controls, text='A -', width=5, style='Quiet.TButton',
+                   command=lambda: self.resize_font(-1)).pack(side='right', padx=4)
+        ttk.Label(controls, text='Text size', style='Muted.TLabel').pack(
+            side='right', padx=8)
+
         self.tabs = ttk.Notebook(self)
-        self.tabs.pack(fill='both', expand=True, padx=16, pady=12)
+        self.tabs.pack(fill='both', expand=True, padx=24, pady=(4, 0))
         self.frames = {}
         for name in ('Home', 'Catalog', 'Cart', 'My Account', 'Assistant', 'SU Console'):
-            frame = ttk.Frame(self.tabs, padding=12)
+            frame = ttk.Frame(self.tabs, padding=16)
             self.tabs.add(frame, text=name)
             self.frames[name] = frame
-        self.status = tk.StringVar(value='Ready • Local text-file storage')
-        ttk.Label(self, textvariable=self.status, padding=(16, 6)).pack(fill='x')
+        self.status = tk.StringVar(value='Ready • Find something worth getting lost in')
+        ttk.Label(self, textvariable=self.status, style='Muted.TLabel',
+                  padding=(24, 8)).pack(fill='x')
         # Some fixed tabs
         self.make_catalog()
         self.make_chat()
@@ -59,6 +79,173 @@ class App(tk.Tk):
         self.after(100, self.poll)
         self.after(30_000, self.idle_check)
         self.after(300, self.first_run)
+
+    def _configure_theme(self):
+        """Shared presentation settings; no business rules live here."""
+        self.colors = {
+            'background': '#F4F0E6', 'paper': '#FFFCF5', 'ink': '#302F28',
+            'muted': '#686A5C', 'green': '#3E5C49', 'hover': '#304A3A',
+            'sage': '#E4EBDD', 'line': '#D8DDCE', 'clay': '#986349',
+        }
+        c = self.colors
+        self.configure(background=c['background'])
+        families = {name.casefold(): name for name in tkfont.families(self)}
+        self._heading_family = next((families[f.casefold()] for f in ('Georgia', 'DejaVu Serif', 'Times')
+                                     if f.casefold() in families), tkfont.nametofont('TkDefaultFont').actual('family'))
+        body_family = next((families[f.casefold()] for f in ('Segoe UI', 'DejaVu Sans', 'Arial', 'Helvetica')
+                            if f.casefold() in families), tkfont.nametofont('TkDefaultFont').actual('family'))
+        tkfont.nametofont('TkDefaultFont').configure(family=body_family, size=10)
+        tkfont.nametofont('TkTextFont').configure(family=body_family, size=10)
+        self._display_fonts = {}
+        for name, size in (('brand', 26), ('hero', 25), ('section', 15), ('book', 15)):
+            self._display_fonts[name] = tkfont.Font(
+                self, family=self._heading_family, size=size, weight='bold')
+        self.option_add('*Text.background', c['paper'])
+        self.option_add('*Text.foreground', c['ink'])
+        self.option_add('*Text.insertBackground', c['green'])
+        self.option_add('*Text.selectBackground', c['sage'])
+        self.option_add('*Text.selectForeground', c['ink'])
+        self.option_add('*Text.highlightThickness', 1)
+        self.option_add('*Text.highlightBackground', c['line'])
+        self.option_add('*Text.relief', 'flat')
+        self.option_add('*Text.padX', 12)
+        self.option_add('*Text.padY', 10)
+        style = ttk.Style(self)
+        style.theme_use('clam')
+        style.configure('.', background=c['background'], foreground=c['ink'],
+                        font='TkDefaultFont')
+        for name, bg in (('TFrame', c['background']), ('Paper.TFrame', c['paper']),
+                         ('Hero.TFrame', c['sage'])):
+            style.configure(name, background=bg)
+        style.configure('TLabel', background=c['background'], foreground=c['ink'])
+        style.configure('Muted.TLabel', foreground=c['muted'])
+        style.configure('Brand.TLabel', font=self._display_fonts['brand'],
+                        foreground=c['green'])
+        style.configure('Identity.TLabel', background=c['sage'], foreground=c['green'])
+        style.configure('Hero.TLabel', background=c['sage'], foreground=c['green'],
+                        font=self._display_fonts['hero'])
+        style.configure('HeroBody.TLabel', background=c['sage'], foreground=c['ink'])
+        style.configure('Eyebrow.TLabel', background=c['sage'], foreground=c['green'])
+        style.configure('Section.TLabel', font=self._display_fonts['section'])
+        style.configure('Book.TLabel', background=c['paper'],
+                        font=self._display_fonts['book'])
+        style.configure('Paper.TLabel', background=c['paper'])
+        style.configure('PaperMuted.TLabel', background=c['paper'], foreground=c['muted'])
+        style.configure('Category.TLabel', background=c['paper'], foreground=c['clay'])
+        style.configure('Price.TLabel', background=c['paper'], foreground=c['green'],
+                        font=('TkDefaultFont', 12, 'bold'))
+        style.configure('TLabelframe', background=c['paper'], bordercolor=c['line'])
+        style.configure('TLabelframe.Label', background=c['paper'], foreground=c['muted'])
+        for name, bg, fg in (
+            ('TButton', c['green'], '#FFFFFF'),
+            ('Soft.TButton', c['sage'], c['green']),
+            ('Quiet.TButton', c['background'], c['green']),
+        ):
+            style.configure(name, background=bg, foreground=fg, borderwidth=0,
+                            padding=(14, 9), focusthickness=2, focuscolor=c['clay'])
+            style.map(name, background=[('disabled', '#E2E0D7'),
+                      ('pressed', c['hover'] if name == 'TButton' else '#CCD9C4'),
+                      ('active', c['hover'] if name == 'TButton' else '#DCE5D3')],
+                      foreground=[('disabled', '#77796F')])
+        style.configure('TNotebook', background=c['background'], borderwidth=0)
+        style.configure('TNotebook.Tab', background=c['background'], padding=(18, 10),
+                        borderwidth=0)
+        style.map('TNotebook.Tab', background=[('selected', c['green']),
+                  ('active', c['sage'])], foreground=[('selected', '#FFFFFF')])
+        style.configure('Treeview', background=c['paper'], fieldbackground=c['paper'],
+                        foreground=c['ink'], rowheight=36, borderwidth=0)
+        style.map('Treeview', background=[('selected', c['green'])],
+                  foreground=[('selected', '#FFFFFF')])
+        style.configure('Treeview.Heading', background=c['sage'], padding=(8, 10),
+                        foreground=c['green'], borderwidth=0)
+        style.configure('TEntry', fieldbackground=c['paper'], padding=7,
+                        bordercolor=c['line'], insertcolor=c['green'])
+        style.configure('TCombobox', padding=6, fieldbackground=c['paper'])
+        style.configure('Vertical.TScrollbar', background='#CAD4C0',
+                        troughcolor=c['background'], borderwidth=0, arrowsize=13)
+
+    def _update_account_controls(self, user):
+        for button in self.auth_buttons.values():
+            button.pack_forget()
+        keys = ('join', 'login', 'recovery') if user is None else ('logout',)
+        for key in keys:
+            self.auth_buttons[key].pack(side='left', padx=(0, 8))
+        role_names = {'VS': 'Visitor', 'RC': 'Registered customer',
+                      'VC': 'VIP customer', 'SU': 'Administrator'}
+        if user:
+            identity = f"{user['name']}  ·  {role_names.get(user['role'], user['role'])}"
+            if user['role'] in ('RC', 'VC'):
+                identity += f"  ·  {self.svc.dollars(user['balance'])}"
+        else:
+            identity = 'Visitor  ·  Make yourself at home'
+        self.identity.configure(text=identity)
+
+    def _draw_reading_nook(self, canvas):
+        """Original vector illustration, drawn locally without external assets."""
+        canvas.delete('all')
+        # Window, hills, curtains, and a little wooden shelf.
+        canvas.create_rectangle(58, 12, 222, 115, fill='#FCF7DE', outline='#6E8270', width=3)
+        canvas.create_oval(172, 24, 197, 49, fill='#EBCF84', outline='')
+        canvas.create_polygon(60, 92, 107, 51, 154, 94, 188, 67, 220, 92,
+                              220, 113, 60, 113, fill='#B4C6A2', outline='')
+        canvas.create_polygon(60, 103, 126, 80, 175, 100, 220, 86,
+                              220, 113, 60, 113, fill='#829F7F', outline='')
+        canvas.create_line(140, 13, 140, 113, fill='#6E8270', width=3)
+        canvas.create_line(60, 62, 220, 62, fill='#6E8270', width=3)
+        canvas.create_polygon(46, 9, 73, 9, 63, 92, 44, 111,
+                              fill='#F1E8D2', outline='#D0C7AE')
+        canvas.create_polygon(208, 9, 235, 9, 237, 111, 218, 92,
+                              fill='#F1E8D2', outline='#D0C7AE')
+        canvas.create_rectangle(29, 124, 270, 133, fill='#987550', outline='')
+        for x, y, w, color in ((65, 96, 13, '#748868'), (80, 87, 15, '#B8795E'),
+                                (98, 92, 12, '#D1B875'), (113, 100, 17, '#657B75')):
+            canvas.create_rectangle(x, y, x+w, 123, fill=color, outline='')
+            canvas.create_line(x+3, y+5, x+w-3, y+5, fill='#EEE6CA')
+        # A warm cup and steam.
+        canvas.create_oval(158, 103, 182, 121, outline='#A66F4D', width=3)
+        canvas.create_rectangle(146, 99, 169, 122, fill='#C18A65', outline='')
+        canvas.create_oval(146, 96, 169, 103, fill='#ECD8B6', outline='#C18A65')
+        canvas.create_line(153, 91, 149, 84, 155, 76, smooth=True, fill='#8E9A86', width=2)
+        # Leafy plant.
+        canvas.create_polygon(213, 103, 244, 103, 240, 124, 217, 124,
+                              fill='#A66E50', outline='')
+        canvas.create_line(229, 105, 229, 59, fill='#4C7155', width=2)
+        for x, y in ((213, 80), (228, 70), (213, 61), (229, 51)):
+            canvas.create_oval(x, y, x+17, y+10, fill='#638462', outline='')
+
+    def _book_cover(self, parent, book, index):
+        """Use the saved cover when readable; otherwise draw an original placeholder."""
+        cover = tk.Canvas(parent, width=82, height=116, highlightthickness=0,
+                          background=self.colors['paper'])
+        if book.get('cover'):
+            try:
+                from PIL import Image, ImageTk, ImageOps
+                with Image.open(self.svc.store.root / book['cover']) as image:
+                    image = ImageOps.contain(image.convert('RGB'), (82, 116))
+                    photo = ImageTk.PhotoImage(image, master=self)
+                cover.create_image(41, 58, image=photo)
+                cover.image = photo
+                return cover
+            except (ImportError, OSError, ValueError):
+                pass
+        colors = ('#526E5A', '#A06B52', '#697C85')
+        color = colors[index % len(colors)]
+        cover.create_rectangle(2, 1, 81, 115, fill=color, outline='')
+        cover.create_rectangle(9, 7, 75, 109, outline='#DFD4AF')
+        cover.create_line(6, 1, 6, 115, fill='#FFFFFF', stipple='gray50')
+        # Small botanical motif and the real title, rather than a fake cover image.
+        cover.create_line(42, 81, 42, 60, fill='#E4D9B7', width=2)
+        cover.create_oval(30, 64, 42, 72, fill='#E4D9B7', outline='')
+        cover.create_oval(42, 58, 54, 66, fill='#E4D9B7', outline='')
+        import textwrap
+        cover_lines = textwrap.wrap(book['title'], width=12, break_long_words=False)
+        cover_title = '\n'.join(cover_lines[:3])
+        if len(cover_lines) > 3:
+            cover_title += '...'
+        cover.create_text(43, 32, text=cover_title, width=66,
+                          font=(self._heading_family, 8, 'bold'), fill='#FFF7DF')
+        cover.create_text(43, 96, text='BOOKNEST', font=('TkDefaultFont', 6), fill='#E4D9B7')
+        return cover
 
 # Error Handling | Background Work
 # Helps ensurs responsitivity 
@@ -128,7 +315,14 @@ class App(tk.Tk):
 
     def resize_font(self, delta):
         font = tkfont.nametofont('TkDefaultFont')
-        font.configure(size=max(9, min(20, font.cget('size') + delta)))
+        old_size = font.cget('size')
+        new_size = max(9, min(20, old_size + delta))
+        applied = new_size - old_size
+        font.configure(size=new_size)
+        tkfont.nametofont('TkTextFont').configure(size=new_size)
+        for display_font in self._display_fonts.values():
+            display_font.configure(size=display_font.cget('size') + applied)
+        ttk.Style(self).configure('Treeview', rowheight=max(36, new_size * 2 + 12))
 
     def first_run(self):
         if not any(u['role'] == 'SU' for u in self.svc.store.snapshot()['users']):
@@ -155,9 +349,12 @@ class App(tk.Tk):
     def login(self):
         def confirm(name, distance):
             event, answer = threading.Event(), []
-            self.messages.put(('confirm', (name, distance, event, answer)))
+            self.messages.put(
+                ('confirm', (name, distance, event, answer))
+            )
             event.wait()
             return answer[0]
+
         self.worker(lambda: self.svc.login_face(confirm))
 
     def recovery(self):
@@ -171,30 +368,6 @@ class App(tk.Tk):
         self.chat_output.delete('1.0', 'end')
         self.refresh()
 
-    def form(self, title, fields, files=None):
-        window = tk.Toplevel(self)
-        window.title(title)
-        window.transient(self)
-        variables, result = {}, {}
-        for i, (key, label, default) in enumerate(fields):
-            ttk.Label(window, text=label).grid(row=i, column=0, sticky='w', padx=12, pady=6)
-            var = tk.StringVar(value=default)
-            variables[key] = var
-            ttk.Entry(window, textvariable=var, width=48).grid(row=i, column=1, padx=12)
-            if files and key in files:
-                def pick(v=var):
-                    path = filedialog.askopenfilename(parent=window)
-                    if path:
-                        v.set(path)
-                ttk.Button(window, text='Browse', command=pick).grid(row=i, column=2, padx=8)
-        def save():
-            result.update({k: v.get() for k, v in variables.items()})
-            window.destroy()
-        ttk.Button(window, text='Continue', command=save).grid(row=len(fields), column=1, pady=12, sticky='e')
-        window.grab_set()
-        self.wait_window(window)
-        return result
-
 # Refresh - syncs the whole UI with the current state
     def refresh(self):
         user = self.svc.me()
@@ -206,7 +379,7 @@ class App(tk.Tk):
                 if isinstance(child, tk.Toplevel):
                     child.destroy()
             self.displayed_user = uid
-        self.identity.configure(text=f"{user['name']} • {user['role']} • {self.svc.dollars(user['balance'])}" if user else 'Visitor • Browse freely')
+        self._update_account_controls(user)
         self.tabs.tab(self.frames['SU Console'], state='normal' if user and user['role'] == 'SU' else 'hidden')
         self.render_home()
         self.search()
@@ -216,17 +389,120 @@ class App(tk.Tk):
 # The following are for tabs, their content, and interaction with the service layer
     def render_home(self):
         frame = self.frames['Home']
+        # Keep the reader's scroll position when background work refreshes the UI.
+        if getattr(self, 'home_canvas', None) is not None:
+            if self.home_canvas.winfo_exists():
+                self._home_scroll_position = self.home_canvas.yview()[0]
         self.clear(frame)
-        ttk.Label(frame, text='Your next chapter', font=('TkDefaultFont', 22, 'bold')).pack(anchor='w', pady=(0, 8))
-        ttk.Label(frame, text='Three recommendations based on your reading history, or what is popular in the store.').pack(anchor='w')
-        for book, reason in self.svc.recommendations():
-            card = ttk.LabelFrame(frame, text=book['category'], padding=14)
-            card.pack(fill='x', pady=8)
-            ttk.Label(card, text=book['title'], font=('TkDefaultFont', 16, 'bold')).pack(anchor='w')
-            rating, count = self.svc.rating(self.svc.store.snapshot(), book['id'])
-            ttk.Label(card, text=f"{book['author']} • {self.svc.dollars(book['price'])} • {rating:.1f}/5 ({count})").pack(anchor='w')
-            ttk.Label(card, text=reason).pack(anchor='w', pady=4)
-            ttk.Button(card, text='Explore book', command=self.guard(lambda bid=book['id']: self.detail(bid))).pack(anchor='e')
+        self._home_images = []
+
+        container = ttk.Frame(frame)
+        container.pack(fill='both', expand=True)
+        canvas = tk.Canvas(container, background=self.colors['background'],
+                           highlightthickness=0, yscrollincrement=18)
+        scrollbar = ttk.Scrollbar(container, orient='vertical', command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side='right', fill='y', padx=(10, 0))
+        canvas.pack(side='left', fill='both', expand=True)
+        self.home_canvas = canvas
+        content = ttk.Frame(canvas)
+        window_id = canvas.create_window((0, 0), window=content, anchor='nw')
+        content.bind('<Configure>', lambda event: canvas.configure(scrollregion=canvas.bbox('all')))
+        canvas.bind('<Configure>', lambda event: canvas.itemconfigure(window_id, width=event.width))
+
+        hero = ttk.Frame(content, style='Hero.TFrame', padding=(24, 18))
+        hero.pack(fill='x', pady=(0, 22))
+        hero.columnconfigure(0, weight=1)
+        copy = ttk.Frame(hero, style='Hero.TFrame')
+        copy.grid(row=0, column=0, sticky='nw')
+        ttk.Label(copy, text='WELCOME TO YOUR READING ROOM',
+                  style='Eyebrow.TLabel').pack(anchor='w')
+        ttk.Label(copy, text='A story for every season.',
+                  style='Hero.TLabel').pack(anchor='w', pady=(8, 4))
+        subtitle = ttk.Label(copy, style='HeroBody.TLabel',
+            text='Slow down. Find a new favorite. Stay for another chapter.', wraplength=470)
+        subtitle.pack(anchor='w', pady=(0, 12))
+        ttk.Button(copy, text='Browse the shelves',
+                   command=lambda: self.tabs.select(self.frames['Catalog'])).pack(anchor='w')
+        art = tk.Canvas(hero, width=292, height=143, background=self.colors['sage'],
+                        highlightthickness=0, takefocus=0)
+        art.grid(row=0, column=1, padx=(14, 0))
+        self._draw_reading_nook(art)
+        def fit_banner(event):
+            if event.width < 940:
+                art.grid_remove()
+            else:
+                art.grid()
+            subtitle.configure(wraplength=max(250, event.width - (390 if event.width >= 940 else 70)))
+        content.bind('<Configure>', fit_banner, add='+')
+
+        section = ttk.Frame(content)
+        section.pack(fill='x', pady=(0, 10))
+        ttk.Label(section, text='Your next chapter', style='Section.TLabel').pack(side='left')
+        ttk.Label(section, text='A few books to get lost in', style='Muted.TLabel').pack(side='right')
+        snapshot = self.svc.store.snapshot()
+        self.home_buttons = []
+        recommendations = self.svc.recommendations()
+        if not recommendations:
+            ttk.Label(content, text='Your next discovery is waiting in the Catalog.',
+                      style='Muted.TLabel', padding=20).pack(anchor='w')
+        for index, (book, reason) in enumerate(recommendations):
+            border = tk.Frame(content, background=self.colors['line'], padx=1, pady=1)
+            border.pack(fill='x', pady=(0, 12))
+            card = ttk.Frame(border, style='Paper.TFrame', padding=16)
+            card.pack(fill='both', expand=True)
+            card.columnconfigure(1, weight=1)
+            cover = self._book_cover(card, book, index)
+            cover.grid(row=0, column=0, rowspan=4, sticky='nw', padx=(0, 20))
+            ttk.Label(card, text=book['category'].upper(),
+                      style='Category.TLabel').grid(row=0, column=1, sticky='w')
+            title = ttk.Label(card, text=book['title'], style='Book.TLabel', wraplength=500)
+            title.grid(row=1, column=1, sticky='w', pady=(5, 3))
+            rating, count = self.svc.rating(snapshot, book['id'])
+            rating_text = f'{rating:.1f}/5 · {count} reviews' if count else 'No reviews yet'
+            ttk.Label(card, text=f"{book['author']}  ·  {rating_text}",
+                      style='PaperMuted.TLabel').grid(row=2, column=1, sticky='w')
+            reason_label = ttk.Label(card, text=reason, style='PaperMuted.TLabel', wraplength=500)
+            reason_label.grid(row=3, column=1, sticky='w', pady=(8, 0))
+            ttk.Label(card, text=self.svc.dollars(book['price']), style='Price.TLabel').grid(
+                row=0, column=2, rowspan=2, sticky='ne', padx=(14, 0))
+            button = ttk.Button(card, text='Explore book',
+                command=self.guard(lambda bid=book['id']: self.detail(bid)))
+            button.grid(row=2, column=2, rowspan=2, sticky='se', padx=(14, 0), pady=(6, 0))
+            self.home_buttons.append(button)
+            def resize_text(event, label=title, reason_widget=reason_label):
+                width = max(160, event.width - 310)
+                label.configure(wraplength=width)
+                reason_widget.configure(wraplength=width)
+            card.bind('<Configure>', resize_text)
+
+        def wheel(event):
+            if getattr(event, 'num', None) == 4:
+                step = -3
+            elif getattr(event, 'num', None) == 5:
+                step = 3
+            else:
+                step = -1 if event.delta > 0 else 1 if event.delta < 0 else 0
+            if canvas.bbox('all') and canvas.bbox('all')[3] > canvas.winfo_height():
+                canvas.yview_scroll(step, 'units')
+            return 'break'
+       # Local bindings only: other tabs and dialogs keep their normal scrolling.
+        def bind_wheel(widget):
+            widget.bind('<MouseWheel>', wheel, add='+')
+            widget.bind('<Button-4>', wheel, add='+')
+            widget.bind('<Button-5>', wheel, add='+')
+            for child in widget.winfo_children():
+                bind_wheel(child)
+        bind_wheel(content)
+        canvas.bind('<MouseWheel>', wheel)
+        canvas.bind('<Button-4>', wheel)
+        canvas.bind('<Button-5>', wheel)
+        canvas.bind('<Down>', lambda event: canvas.yview_scroll(1, 'units'))
+        canvas.bind('<Up>', lambda event: canvas.yview_scroll(-1, 'units'))
+        canvas.configure(takefocus=1)
+        canvas.update_idletasks()
+        canvas.configure(scrollregion=canvas.bbox('all'))
+        canvas.yview_moveto(self._home_scroll_position)
 
     def make_catalog(self):
         frame = self.frames['Catalog']
@@ -285,7 +561,6 @@ class App(tk.Tk):
     def paginate(self, delta):
         self.page = max(0, self.page + delta)
         self.search()
-
     def search(self):
         books, count = self.svc.catalog(**{k: v.get() for k, v in self.filters.items()}, sort=self.sort.get(), page=self.page, picture=self.picture)
         if self.page and self.page * 20 >= count:
@@ -300,6 +575,7 @@ class App(tk.Tk):
         selected = self.book_tree.selection()
         if selected:
             self.detail(selected[0])
+
 # Detail Window
 # Ask-the-Book feature contains a spoiler shield
     def detail(self, bid):
@@ -355,6 +631,8 @@ class App(tk.Tk):
             ttk.Entry(ask, textvariable=question).pack(fill='x', pady=8)
             answer = tk.Text(ask, wrap='word', height=15)
             answer.pack(fill='both', expand=True)
+            
+                 
             def send():
                 q, n = question.get(), progress.get()
                 self.worker(lambda: self.ai.ask_book(bid, n, q), lambda text: self.write(answer, text))
@@ -448,7 +726,6 @@ class App(tk.Tk):
         entry.pack(fill='x')
         entry.bind('<Return>', self.guard(lambda e: self.send_chat()))
         ttk.Button(frame, text='Send', command=self.guard(self.send_chat)).pack(anchor='e', pady=8)
-
 # Incorporated AI chat
     def send_chat(self):
         question = self.chat_question.get()
@@ -474,6 +751,7 @@ class App(tk.Tk):
         if not selected:
             raise ValueError('Select a book in Catalog first.')
         return selected[0]
+
 # SU Console [Admin only] - add/edit books, deactivate, override, taboo words, accounts, reports
     def edit_book(self, edit=False):
         self.svc._actor(self.svc.store.snapshot(), {'SU'})
@@ -487,7 +765,6 @@ class App(tk.Tk):
             values['figures'] = [v.strip() for v in values['figures'].split(';') if v.strip()]
             self.svc.save_book(values, bid)
             self.refresh()
-
     def deactivate(self):
         bid = self.selected_bid()
         if messagebox.askyesno('Deactivate', 'Remove this book from sale? Order history is retained.', parent=self):
@@ -513,7 +790,6 @@ class App(tk.Tk):
             self.svc.admin_action('taboo', words=text.get('1.0', 'end'), remask=remask.get())
             window.destroy()
         ttk.Button(window, text='Save', command=self.guard(save)).pack(pady=8)
-
     def accounts(self):
         users = self.svc.admin_users()
         window = tk.Toplevel(self)
@@ -563,3 +839,27 @@ class App(tk.Tk):
                     from pathlib import Path
                     Path(path).write_text(json.dumps(report, indent=2), encoding='utf-8')
             ttk.Button(window, text='Export JSON', command=self.guard(export)).pack(pady=8)
+
+    def form(self, title, fields, files=None):
+        window = tk.Toplevel(self)
+        window.title(title)
+        window.transient(self)
+        variables, result = {}, {}
+        for i, (key, label, default) in enumerate(fields):
+            ttk.Label(window, text=label).grid(row=i, column=0, sticky='w', padx=12, pady=6)
+            var = tk.StringVar(value=default)
+            variables[key] = var
+            ttk.Entry(window, textvariable=var, width=48).grid(row=i, column=1, padx=12)
+            if files and key in files:
+                def pick(v=var):
+                    path = filedialog.askopenfilename(parent=window)
+                    if path:
+                        v.set(path)
+                ttk.Button(window, text='Browse', command=pick).grid(row=i, column=2, padx=8)
+        def save():
+            result.update({k: v.get() for k, v in variables.items()})
+            window.destroy()
+        ttk.Button(window, text='Continue', command=save).grid(row=len(fields), column=1, pady=12, sticky='e')
+        window.grab_set()
+        self.wait_window(window)
+        return result
