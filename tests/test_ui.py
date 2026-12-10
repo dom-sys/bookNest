@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from booknest.services import BookNest
-from booknest.seed import populate
+from booknest.seed import BOOKS, populate
 
 
 @unittest.skipUnless(os.environ.get('DISPLAY') or os.name == 'nt', 'Needs a desktop display')
@@ -21,7 +21,7 @@ class DesktopSmoke(unittest.TestCase):
         self.app.update()
 
     def test_catalog_home_and_detail_widgets(self):
-        self.assertEqual(len(self.app.book_tree.get_children()), 5)
+        self.assertEqual(len(self.app.book_tree.get_children()), min(len(BOOKS), 20)) 
         self.app.detail('book-1')
         self.app.update()
         self.assertEqual(len([c for c in self.app.winfo_children() if c.winfo_class() == 'Toplevel']), 1)
