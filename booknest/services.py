@@ -4,6 +4,7 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from difflib import SequenceMatcher
 from pathlib import Path
+import json
 import math
 import re
 import shutil
@@ -13,6 +14,7 @@ from .config import DEMOTE_WARNINGS, SUSPEND_WARNINGS, VIP_BOOKS, VIP_SPEND_CENT
 from .moderation import filter_comment, normalize
 from .security import Session
 from .authentication import AuthenticationMixin
+from .booktext import parse_chapters, read_book_text
 from .storage import Store
 
 
@@ -45,6 +47,7 @@ class BookNest(AuthenticationMixin):
         self._face = None
         self.failures = 0
         self.locked_until = 0
+        self._text_cache = {}
 
     @staticmethod
     def money(value):
@@ -510,13 +513,13 @@ class BookNest(AuthenticationMixin):
             for p in fields.get('figures', [])
             if p
         ]
-        chapters = None
+        chapters = text_file = None
         if fields.get('full_text'):
-            chapters = self.parse_chapters(
-                Path(fields['full_text']).read_text(
-                    encoding='utf-8-sig'
-                )
-            )
+            chapters = self.parse_chapters(read_book_text(fields['full_text']))
+            # The full text lives in its own file; the store only keeps a chapter list,
+            # so every other transaction stays small and fast.
+            text_file = self._save_text(chapters)
+        replaced = None
 
         with self.store.transaction() as s:
             self._actor(s, {'SU'})
@@ -543,11 +546,74 @@ class BookNest(AuthenticationMixin):
             if figures:
                 book['figures'] = figures
             if chapters is not None:
-                book['chapters'] = chapters
+                replaced = book.get('text')
+                book['text'] = text_file
+                book['chapters'] = [{'number': c['number'], 'title': c['title'],
+                                     'paragraph_count': len(c['paragraphs'])} for c in chapters]
             if not bid:
                 s['books'].append(book)
 
+        if replaced:
+            (self.store.root / replaced).unlink(missing_ok=True)
         return bookid
+
+    def _save_text(self, chapters):
+        dest = self.store.root / 'texts' / (identifier() + '.json')
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        temp = dest.with_suffix('.tmp')
+        temp.write_text(json.dumps(chapters, ensure_ascii=False), encoding='utf-8')
+        temp.replace(dest)
+        return dest.relative_to(self.store.root).as_posix()
+
+    def book_chapters(self, book):
+        """Chapters with paragraphs: from the book's text file, or inline for the demo books."""
+        if not book.get('text'):
+            return book['chapters']
+        path = self.store.root / book['text']
+        key = (str(path), path.stat().st_mtime_ns)
+        if self._text_cache.get('key') != key:
+            self._text_cache = {'key': key, 'chapters': json.loads(path.read_text(encoding='utf-8'))}
+        return self._text_cache['chapters']
+
+    def reading_access(self, s, bid):
+        """(book, readable chapter count, is_preview) for whoever is signed in.
+
+        Owners and the super-user read everything; everyone else may read chapter 1.
+        """
+        book = self._book(s, bid)
+        total = len(book['chapters'])
+        if not total:
+            raise ValueError('This book has no full text yet.')
+        user = self._actor(s)
+        if user and (user['role'] == 'SU' or bid in self.owned(s, user['id'])):
+            return book, total, False
+        return book, 1, total > 1
+
+    def read_chapter(self, bid, number):
+        s = self.store.snapshot()
+        book, readable, preview = self.reading_access(s, bid)
+        if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= len(book['chapters']):
+            raise ValueError('Choose a valid chapter.')
+        if number > readable:
+            raise ValueError('The free preview is chapter 1. Buy this book to keep reading.')
+        chapter = next(c for c in self.book_chapters(book) if c['number'] == number)
+        return {'number': number, 'title': chapter.get('title') or f'Chapter {number}',
+                'paragraphs': chapter['paragraphs']}
+
+    def finish_chapter(self, bid, number):
+        """Record that the reader finished chapter `number`; progress never moves backwards here."""
+        with self.store.transaction() as s:
+            _, readable, _ = self.reading_access(s, bid)
+            if isinstance(number, bool) or not isinstance(number, int) or not 1 <= number <= readable:
+                raise ValueError('Choose a chapter you can read.')
+            user = self._actor(s)
+            uid = user['id'] if user else self.session.visitor_id
+            row = next((p for p in s['progress'] if p['user_id'] == uid and p['book_id'] == bid), None)
+            if row is None:
+                row = {'user_id': uid, 'book_id': bid, 'chapter': 0}
+                s['progress'].append(row)
+            row['chapter'] = max(row['chapter'], number)
+            return row['chapter']
 
     def _copy_asset(self, source, folder):
         if not source:
@@ -568,25 +634,8 @@ class BookNest(AuthenticationMixin):
 
     @staticmethod
     def parse_chapters(text):
-        pieces = re.split(
-            r'(?im)^\s*chapter\s+(?:[0-9]+|[ivxlcdm]+)\b[^\n]*\n',
-            text,
-        )
-        if len(pieces) > 1:
-            pieces = pieces[1:]
-
-        return [
-            {
-                'number': i + 1,
-                'paragraphs': [
-                    p.strip()
-                    for p in re.split(r'\n\s*\n', chunk)
-                    if p.strip()
-                ],
-            }
-            for i, chunk in enumerate(pieces)
-            if chunk.strip()
-        ]
+        """Raw book text (a Project Gutenberg download is fine) -> cleaned chapters."""
+        return parse_chapters(text)
 
     def admin_action(self, action, **kwargs):
         with self.store.transaction() as s:

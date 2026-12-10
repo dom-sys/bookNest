@@ -1,7 +1,9 @@
 .venv/
 __pycache__/
 *.py[cod]
-data/
+# Local store data stays private; the RAG knowledge files are shared.
+data/*
+!data/rag/
 demo-data/
 biometrics/
 face-model.yml

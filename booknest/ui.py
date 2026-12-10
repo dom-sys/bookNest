@@ -84,6 +84,10 @@ class App(tk.Tk):
         # One wheel handler for the whole app: Home scrolls from anywhere over it.
         for sequence in ('<MouseWheel>', '<Button-4>', '<Button-5>'):
             self.bind_all(sequence, self._route_wheel, add='+')
+        try:  # Tk 9 reports laptop touchpad two-finger scrolling as a separate event.
+            self.bind_all('<TouchpadScroll>', self._route_touchpad, add='+')
+        except tk.TclError:
+            pass  # Older Tk: touchpads arrive as <MouseWheel>, already handled.
         self.after(100, self.poll)
         self.after(30_000, self.idle_check)
         self.after(300, self.first_run)
@@ -751,8 +755,8 @@ class App(tk.Tk):
                 cy = self._hc_text(16, cy + 2, f'{author}  •  Finished chapter {chapter} of {total}',
                                    body, col['muted'])
                 cy = self._hc_progress(16, cy + 8, W - 200, 100 * chapter / total)
-                by = self._hc_button(W - 16, y + 12, 'Ask-the-Book',
-                                     lambda b=bid: self.detail(b, open_ask=True), kind='soft', anchor='ne')[3]
+                by = self._hc_button(W - 16, y + 12, 'Keep reading',
+                                     lambda b=bid: self.detail(b, open_read=True), kind='soft', anchor='ne')[3]
                 bottom = max(cy, by) + 12
                 self._hc_card(0, y, W, bottom)
                 y = bottom + 8
@@ -830,17 +834,35 @@ class App(tk.Tk):
             self._home_focus = min(self._home_focus, len(self._home_buttons) - 1) if self._home_buttons else None
             self._draw_focus_ring()
 
-    def _route_wheel(self, event):
-        """Scroll Home with the wheel from anywhere over it, not just the scrollbar."""
+    def _pointer_over_home(self, event):
         canvas = getattr(self, 'home_canvas', None)
         if canvas is None or not canvas.winfo_ismapped():
-            return
+            return None
         try:
             widget = self.winfo_containing(event.x_root, event.y_root)
         except (KeyError, tk.TclError):
-            return  # Pointer is over a popup tkinter does not track.
+            return None  # Pointer is over a popup tkinter does not track.
         path = str(canvas)
         if widget is None or not (str(widget) == path or str(widget).startswith(path + '.')):
+            return None
+        return canvas
+
+    def _route_touchpad(self, event):
+        """Two-finger touchpad scrolling over Home: move by the exact pixel distance."""
+        canvas = self._pointer_over_home(event)
+        if canvas is None:
+            return
+        _dx, dy = (int(v) for v in self.tk.splitlist(self.tk.call('tk::PreciseScrollDeltas', event.delta)))
+        region = canvas.cget('scrollregion').split()
+        total = float(region[3]) if len(region) == 4 else 0
+        if dy and total > canvas.winfo_height():
+            top = canvas.yview()[0]
+            canvas.yview_moveto(max(0.0, top - dy / total))
+
+    def _route_wheel(self, event):
+        """Scroll Home with the wheel from anywhere over it, not just the scrollbar."""
+        canvas = self._pointer_over_home(event)
+        if canvas is None:
             return
         if getattr(event, 'num', None) in (4, 5):
             step = -3 if event.num == 4 else 3
@@ -948,7 +970,7 @@ class App(tk.Tk):
 
 # Detail Window
 # Ask-the-Book feature contains a spoiler shield
-    def detail(self, bid, open_ask=False):
+    def detail(self, bid, open_ask=False, open_read=False):
         book = self.svc.view(bid)
         window = tk.Toplevel(self)
         window.title(book['title'])
@@ -1054,6 +1076,106 @@ class App(tk.Tk):
                     question_entry.icursor('end')
                 ttk.Button(actions, text=label, command=use_prompt).pack(side='left', padx=3)
             ttk.Button(ask, text='Read answer aloud', command=self.guard(lambda: self.read_aloud(answer.get('1.0', 'end')))).pack(anchor='w', pady=5)
+
+            reader = ttk.Frame(tabs, padding=(12, 10))
+            tabs.insert(1, reader, text='Read')
+            preview = self._build_reader(reader, bid, book, progress)
+            ttk.Button(buy_row, text='Read free preview' if preview else 'Read the book', style='Soft.TButton',
+                       command=lambda: tabs.select(reader)).pack(side='left', padx=(8, 0), before=cart_note)
+            if open_read:
+                tabs.select(reader)
+
+    def _build_reader(self, frame, bid, book, progress_var):
+        """A paged reading view: one chapter at a time, scrollable, with progress saved."""
+        c = self.colors
+        _, readable, preview = self.svc.reading_access(self.svc.store.snapshot(), bid)
+        chapters = book['chapters']
+        total = len(chapters)
+        names = [f"{ch['number']}.  {ch.get('title') or 'Chapter %d' % ch['number']}" for ch in chapters[:readable]]
+        size = getattr(self, '_reader_size', 13)
+        body_font = tkfont.Font(frame, family=self._heading_family, size=size)
+        title_font = tkfont.Font(frame, family=self._heading_family, size=size + 6, weight='bold')
+        note_font = tkfont.Font(frame, family=self._heading_family, size=size - 1, slant='italic')
+
+        bar = ttk.Frame(frame)
+        bar.pack(fill='x', pady=(0, 6))
+        prev_button = ttk.Button(bar, text='◀ Previous', style='Soft.TButton')
+        prev_button.pack(side='left')
+        choice = tk.StringVar()
+        picker = ttk.Combobox(bar, textvariable=choice, values=names, state='readonly', width=42)
+        picker.pack(side='left', padx=8)
+        next_button = ttk.Button(bar)
+        next_button.pack(side='left')
+        status = ttk.Label(frame, style='Muted.TLabel')
+        status.pack(fill='x', pady=(0, 6))
+
+        page = ttk.Frame(frame)
+        page.pack(fill='both', expand=True)
+        text = tk.Text(page, wrap='word', padx=40, pady=26, font=body_font, spacing2=4, spacing3=14,
+                       cursor='arrow', highlightthickness=0, state='disabled')
+        scroll = ttk.Scrollbar(page, command=text.yview)
+        text.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        text.pack(side='left', fill='both', expand=True)
+        text.tag_configure('title', font=title_font, justify='center', spacing1=6, spacing3=26)
+        text.tag_configure('note', font=note_font, foreground=c['muted'], justify='center', spacing1=18)
+        current = {'n': 1}
+
+        def show(n):
+            data = self.svc.read_chapter(bid, n)
+            current['n'] = n
+            text.configure(state='normal')
+            text.delete('1.0', 'end')
+            text.insert('end', data['title'] + '\n', 'title')
+            text.insert('end', '\n'.join(data['paragraphs']) + '\n')
+            if preview and n == readable:
+                text.insert('end', '— End of the free preview. Buy this book to keep reading. —', 'note')
+            elif n == total:
+                text.insert('end', '— The End —', 'note')
+            text.configure(state='disabled')
+            text.yview_moveto(0)
+            text.focus_set()   # Page Up/Down, arrows, and the wheel scroll the page.
+            choice.set(names[n - 1])
+            prev_button.state(['!disabled'] if n > 1 else ['disabled'])
+            if n < readable:
+                next_button.configure(text='Next chapter ▶', style='TButton')
+            elif n == total:
+                next_button.configure(text='✓ Finished the book', style='TButton')
+            else:
+                next_button.configure(text='Add to cart to keep reading', style='TButton')
+            done = progress_var.get()
+            status.configure(text=f'Chapter {n} of {total}' + ('  •  Free preview' if preview else '')
+                             + (f'  •  Finished up to chapter {done}' if done else ''))
+
+        def finish():
+            n = current['n']
+            done = self.svc.finish_chapter(bid, n)
+            if done > progress_var.get():
+                progress_var.set(done)   # Ask-the-Book's Spoiler Shield follows your reading.
+                self._stale.update({'Home', 'My Account'})
+            if n < readable:
+                show(n + 1)
+            elif n == total:
+                show(n)
+                self.notify(f"You finished “{book['title']}”. Lovely reading!")
+            else:
+                show(n)
+                self.add_cart(bid)
+
+        def resize(delta):
+            new = min(24, max(10, body_font.cget('size') + delta))
+            self._reader_size = new
+            body_font.configure(size=new)
+            title_font.configure(size=new + 6)
+            note_font.configure(size=new - 1)
+
+        prev_button.configure(command=self.guard(lambda: show(current['n'] - 1)))
+        next_button.configure(command=self.guard(finish))
+        picker.bind('<<ComboboxSelected>>', self.guard(lambda e: show(names.index(choice.get()) + 1)))
+        ttk.Button(bar, text='A+', width=3, style='Soft.TButton', command=lambda: resize(1)).pack(side='right')
+        ttk.Button(bar, text='A−', width=3, style='Soft.TButton', command=lambda: resize(-1)).pack(side='right', padx=4)
+        show(min(max(progress_var.get() + 1, 1), readable))
+        return preview
 
     def write(self, widget, text):
         if widget.winfo_exists():
@@ -1364,7 +1486,7 @@ class App(tk.Tk):
         book = self.svc._book(self.svc.store.snapshot(), bid) if bid else {}
         keys = ['title', 'author', 'category', 'year', 'price', 'description', 'tags']
         fields = [(k, k.replace('_', ' ').title(), str(book.get(k, '')) if k != 'price' else (f"{book['price'] / 100:.2f}" if book else '')) for k in keys]
-        fields += [('cover', 'Cover image path (optional)', ''), ('figures', 'Figure image paths, separated by ;', ''), ('full_text', 'UTF-8 full text path (optional)', '')]
+        fields += [('cover', 'Cover image path (optional)', ''), ('figures', 'Figure image paths, separated by ;', ''), ('full_text', 'Full book text, .txt (optional; a raw Project Gutenberg download is fine)', '')]
         values = self.form('Edit book' if bid else 'Add book', fields, files={'cover', 'figures', 'full_text'})
         if values:
             values['figures'] = [v.strip() for v in values['figures'].split(';') if v.strip()]

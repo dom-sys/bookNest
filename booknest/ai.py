@@ -1,6 +1,7 @@
 """Role-filtered local retrieval with optional loopback-only Ollama generation."""
 from datetime import datetime, timezone
 import json
+from pathlib import Path
 import re
 import urllib.error
 import urllib.request
@@ -11,8 +12,42 @@ from .services import identifier, now, similarity, tokens
 STOP_WORDS = {
     'a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'on', 'at', 'for', 'with',
     'is', 'are', 'was', 'were', 'be', 'been', 'do', 'does', 'did',
-    'who', 'what', 'when', 'where', 'why', 'how',
+    'who', 'what', 'when', 'where', 'why', 'how', 'which', 'whom', 'whose',
+    'i', 'me', 'my', 'we', 'our', 'you', 'your', 'it', 'its', 'this', 'that', 'these', 'those',
+    'can', 'could', 'would', 'should', 'will', 'shall', 'may', 'might', 'must',
+    'there', 'here', 'about', 'any', 'some', 'please', 'tell', 'explain', 'know',
+    'get', 'have', 'has', 'had', 'from', 'by', 'as', 'if', 'so', 'than', 'then', 'into',
+    'not', 'no', 'yes', 'up', 'out', 'much', 'many', 'more', 'most', 'also', 'just', 'like',
 }
+
+# Local knowledge files for the chat assistant's RAG (store.md, team.md, ...).
+DEFAULT_RAG_DIR = Path(__file__).resolve().parent.parent / 'data' / 'rag'
+FALLBACK_POLICY = ('BookNest is a local bookstore. Customers pay from simulated prepaid balances. '
+                   'VIP customers receive 10% off. An unaffordable checkout incurs a $1 fine. '
+                   'More than 3 books purchased or more than $200 spent qualifies for VIP.')
+# A passage must share at least one meaningful word and score above this to count as RAG.
+RAG_MIN_SCORE = .12
+_rag_cache = {}
+
+
+def load_rag_documents(directory):
+    """Split every Markdown file in directory into one passage per '## ' section."""
+    directory = Path(directory)
+    files = sorted(directory.glob('*.md')) if directory.is_dir() else []
+    key = (str(directory), tuple((f.name, f.stat().st_mtime_ns) for f in files))
+    if key in _rag_cache:
+        return _rag_cache[key]
+    documents = []
+    for path in files:
+        text = path.read_text(encoding='utf-8')
+        for section in re.split(r'(?m)^## ', text)[1:]:
+            title, _, body = section.partition('\n')
+            body = ' '.join(body.split())
+            if body:
+                documents.append((f'{path.name} › {title.strip()}', f'{title.strip()}. {body}'))
+    _rag_cache.clear()
+    _rag_cache[key] = documents
+    return documents
 
 # These actions need chapter excerpts even without a search term.
 BROAD_BOOK_PROMPTS = {
@@ -22,14 +57,33 @@ BROAD_BOOK_PROMPTS = {
 }
 
 
+def _stem(word):
+    """Tiny plural folding so 'carts' matches 'cart' and 'stories' matches 'story'."""
+    if len(word) > 4 and word.endswith('ies'):
+        return word[:-3] + 'y'
+    if len(word) > 3 and word.endswith('s') and not word.endswith(('ss', 'us', 'is')):
+        return word[:-1]
+    return word
+
+
 def _search_text(text):
-    return ' '.join(word for word in tokens(text) if word not in STOP_WORDS)
+    return ' '.join(_stem(word) for word in tokens(text) if word not in STOP_WORDS)
 
 
 class Assistant:
-    def __init__(self, service, generate=True):
+    def __init__(self, service, generate=True, rag_dir=None):
         self.service = service
         self.generate = generate
+        self.rag_dir = rag_dir
+
+    def _rag_documents(self):
+        """Store/team knowledge: the data folder's rag/ files, else the bundled data/rag."""
+        for directory in (self.rag_dir, self.service.store.root / 'rag', DEFAULT_RAG_DIR):
+            if directory is not None:
+                documents = load_rag_documents(directory)
+                if documents:
+                    return documents
+        return [('store-policy', FALLBACK_POLICY)]
 
     def _generate(self, question, passages, role):
         if not self.generate:
@@ -82,8 +136,14 @@ class Assistant:
         role = user['role'] if user else 'VS'
         uid = user['id'] if user else svc.session.visitor_id
         q = question.casefold()
-        private = re.search(r'\b(revenue|profit|finance|financial|deposits|customers|moderation|admin|ledger|suspended|warnings|sales|report|accounts)\b', q)
-        account = re.search(r'\b(balance|account|orders|purchases|library|transactions)\b', q)
+        # Narrow intent patterns: "how do VIP accounts work?" is a store question, not a lookup.
+        private = re.search(r'\b(revenue|profits?|finances?|financial|ledger|earnings|income|deposits'
+                            r'|sales (report|figures|numbers|data|totals?)|(total|store|our) sales'
+                            r'|(sales|moderation|admin) reports?|top customers|customer list'
+                            r'|moderation (log|events)|suspended (users|accounts|customers))\b'
+                            r'|how much (money )?(did|has) (the store|booknest|we) (make|made|earn|earned)', q)
+        account = re.search(r'\b(my|mine)\b.*\b(balance|account|orders?|purchases?|library|transactions?|money|funds)\b'
+                            r'|\b(balance|transactions?)\b|how much (money )?(do i have|is left|have i spent)', q)
         if private:
             if role != 'SU':
                 return self._log(uid, question, 'RAG/access', '[RAG: access policy] Financial and administrative information is available only to the administrator.', ['access policy'])
@@ -100,11 +160,27 @@ class Assistant:
             answer = f"[RAG: own account, ledger.jsonl] Balance: {svc.dollars(user['balance'])}; role: {role}; purchases: {user['purchases']}.\n"
             answer += 'Library: ' + ', '.join(b['title'] for b in data['library'])
             return self._log(uid, question, 'RAG/deterministic', answer, ['own account', 'ledger.jsonl'])
-        docs = [('store-policy', 'BookNest is a local bookstore. Customers pay from simulated prepaid balances. VIP customers receive 10% off. An unaffordable checkout incurs a $1 fine. More than 3 books purchased or more than $200 spent qualifies for VIP.')]
-        docs += [('books.jsonl/' + b['id'], f"{b['title']} by {b['author']}. {b['category']}. {b['description']} Price: {svc.dollars(b['price'])}.") for b in s['books'] if b['active']]
-        ranked = sorted([(similarity(question, text), source, text) for source, text in docs], reverse=True)
+        docs = list(self._rag_documents())
+        docs += [('books.jsonl/' + b['id'], f"{b['title']} by {b['author']}. {b['category']}. {b['description']} "
+                  f"Tags: {b.get('tags', '')}. Price: {svc.dollars(b['price'])}.") for b in s['books'] if b['active']]
+        # Common words are ignored, so "What is the capital of France?" matches nothing
+        # local and goes to the LLM instead of being mislabeled as RAG.
+        search = _search_text(question)
+        terms = set(search.split())
+        # A section's heading counts twice, so "How does Ask-the-Book work?" prefers the
+        # Ask-the-Book section over one that only mentions it in passing.
+        scored = [(_search_text(f'{source} {source} {text}'), source, text) for source, text in docs]
+        ranked = sorted(((similarity(search, body), source, text) for body, source, text in scored
+                         if terms & set(body.split())), reverse=True)
+        people = re.search(r'\bwho\b.*\b(built|build|builds|made|created|developed|designed|works? on|responsible)\b'
+                           r'|\b(the|your|booknest|our) team\b|\bdevelopers?\b', q)
+        team = [item for item in ranked if item[1].startswith('team.md') and item[0] >= RAG_MIN_SCORE]
+        if people and team:
+            # "Who built Ask-the-Book?" asks about people, so team.md answers it; a question
+            # like "Who made Frankenstein?" finds no team section and keeps the book match.
+            ranked = team
         count = {'VS': 1, 'RC': 2, 'VC': 4, 'SU': 6}[role]
-        hits = [(source, text) for score, source, text in ranked[:count] if score > .08]
+        hits = [(source, text) for score, source, text in ranked[:count] if score >= RAG_MIN_SCORE]
         passages = '\n\n'.join(f'[{source}] {text}' for source, text in hits)
         generated = self._generate(question, passages, role)
         if hits:
@@ -144,7 +220,7 @@ class Assistant:
             if limit is not None and len(usage) >= limit:
                 raise ValueError('Question limit reached: 3 per visitor session or 20 per day for registered customers.')
             # Filter BEFORE retrieval: future paragraphs never enter candidates or prompts.
-            candidates = [(c['number'], pno, p) for c in book['chapters'] if c['number'] <= chapter
+            candidates = [(c['number'], pno, p) for c in svc.book_chapters(book) if c['number'] <= chapter
                           for pno, p in enumerate(c['paragraphs'], 1)]
             if not candidates:
                 raise ValueError('No text is available in those chapters.')
