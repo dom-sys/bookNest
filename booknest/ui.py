@@ -529,9 +529,21 @@ class App(tk.Tk):
         self.catalog_info = ttk.Label(frame)
         self.catalog_info.pack(anchor='w', pady=8)
         self.book_tree = self.tree(frame, ('Title', 'Author', 'Category', 'Year', 'Price', 'Rating', 'Availability'))
+        self.book_tree.configure(selectmode='extended')  # Ctrl/Shift+click to pick several
         self.book_tree.bind('<Double-1>', self.guard(lambda e: self.open_selected()))
         self.book_tree.bind('<Return>', self.guard(lambda e: self.open_selected()))
-        ttk.Button(frame, text='Open selected book', command=self.guard(self.open_selected)).pack(anchor='e', pady=8)
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill='x', pady=8)
+        ttk.Button(buttons, text='Open selected book', command=self.guard(self.open_selected)).pack(side='right')
+        ttk.Button(buttons, text='Add selected to cart', command=self.guard(self.add_selected_to_cart)).pack(side='right', padx=8)
+
+    def add_selected_to_cart(self):
+        selected = self.book_tree.selection()
+        if not selected:
+            raise ValueError('Select one or more books first (Ctrl+click to pick several).')
+        for bid in selected:
+            self.add_cart(bid)
+        self.status.set(f'Added {len(selected)} book(s) to cart.')
 
     def tree(self, frame, columns):
         container = ttk.Frame(frame)
