@@ -283,7 +283,9 @@ class App(tk.Tk):
         try:
             while True:
                 kind, data = self.messages.get_nowait()
-                if kind == 'confirm':
+                if kind == 'call':
+                    data()
+                elif kind == 'confirm':
                     name, distance, event, answer = data
                     answer.append(messagebox.askyesno('Confirm identity', f'Is this you: {name}?\nRecognition distance: {distance:.1f}', parent=self))
                     event.set()
@@ -365,16 +367,18 @@ class App(tk.Tk):
     def logout(self):
         self.svc.session.logout()
         self.cart.clear()
-        self.chat_output.delete('1.0', 'end')
         self.refresh()
 
-# Refresh - syncs the whole UI with the current state
+#refresh to sync the whole UI with the current state or else crash
     def refresh(self):
         user = self.svc.me()
         uid = user['id'] if user else None
         if self.displayed_user != uid:
             self.cart.clear()
+            self.chat_output.configure(state='normal')
             self.chat_output.delete('1.0', 'end')
+            self.chat_output.configure(state='disabled')
+            self.ollama_status = None
             for child in self.winfo_children():
                 if isinstance(child, tk.Toplevel):
                     child.destroy()
@@ -629,7 +633,7 @@ class App(tk.Tk):
             tk.Scale(ask, variable=progress, from_=0, to=len(book['chapters']), orient='horizontal', resolution=1).pack(fill='x')
             question = tk.StringVar()
             ttk.Entry(ask, textvariable=question).pack(fill='x', pady=8)
-            answer = tk.Text(ask, wrap='word', height=15)
+            answer = tk.Text(ask, wrap='word', height=15, state='disabled')
             answer.pack(fill='both', expand=True)
             
                  
@@ -645,8 +649,10 @@ class App(tk.Tk):
 
     def write(self, widget, text):
         if widget.winfo_exists():
+            widget.configure(state='normal')
             widget.insert('end', text + '\n\n')
             widget.see('end')
+            widget.configure(state='disabled')
 
     def read_aloud(self, text):
         binary = shutil.which('espeak-ng') or shutil.which('espeak')
@@ -719,14 +725,36 @@ class App(tk.Tk):
     def make_chat(self):
         frame = self.frames['Assistant']
         ttk.Label(frame, text='Ask about the store, books, or your account. Answers show their source.').pack(anchor='w')
-        self.chat_output = tk.Text(frame, wrap='word')
+        self.chat_output = tk.Text(frame, wrap='word', state='disabled')
+        self.ollama_status = None
+        self.tabs.bind('<<NotebookTabChanged>>', self.on_tab_changed)
         self.chat_output.pack(fill='both', expand=True, pady=8)
         self.chat_question = tk.StringVar()
         entry = ttk.Entry(frame, textvariable=self.chat_question)
         entry.pack(fill='x')
         entry.bind('<Return>', self.guard(lambda e: self.send_chat()))
         ttk.Button(frame, text='Send', command=self.guard(self.send_chat)).pack(anchor='e', pady=8)
-# Incorporated AI chat
+
+    def on_tab_changed(self, event=None):
+        if self.tabs.select() != str(self.frames['Assistant']):
+            return
+        def check():
+            running = self.ai.ollama_running()
+            self.messages.put(('call', lambda: self.show_ollama_status(running)))
+        threading.Thread(target=check, daemon=True).start()
+
+    def show_ollama_status(self, running):
+        if running == self.ollama_status:
+            return  # only print when the status changes
+        self.ollama_status = running
+        if running:
+            self.write(self.chat_output, 'Welcome to BookNest! Ollama is running. '
+                       'Ask me about books, store policies, or your account.')
+        else:
+            self.write(self.chat_output, 'Run ollama first! (In a terminal: ollama serve) '
+                       'Until then, answers use RAG-only mode.')
+                    
+# AI chat
     def send_chat(self):
         question = self.chat_question.get()
         self.chat_question.set('')

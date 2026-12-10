@@ -56,6 +56,16 @@ class Assistant:
         except (OSError, urllib.error.URLError, ValueError, KeyError):
             return None
 
+    def ollama_running(self):
+        """test if the local Ollama server answers within 2 seconds, online checker"""
+        base = OLLAMA_URL.split('/api/')[0]
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(base, timeout=2) as response:
+                return response.status == 200
+        except (OSError, urllib.error.URLError, ValueError):
+            return False
+
     def _log(self, uid, question, path, answer, sources, **extra):
         with self.service.store.transaction() as s:
             s['chat_log'].append({'id': identifier(), 'time': now(), 'user_id': uid,
