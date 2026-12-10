@@ -1031,8 +1031,12 @@ class App(tk.Tk):
             progress = tk.IntVar(value=self.ai.progress(bid))
             tk.Scale(ask, variable=progress, from_=0, to=len(book['chapters']), orient='horizontal', resolution=1).pack(fill='x')
             question = tk.StringVar()
-            question_entry = ttk.Entry(ask, textvariable=question)
-            question_entry.pack(fill='x', pady=8)
+            ask_row = ttk.Frame(ask)
+            ask_row.pack(fill='x', pady=8)
+            question_entry = ttk.Entry(ask_row, textvariable=question)
+            question_entry.pack(side='left', fill='x', expand=True)
+            ask_button = ttk.Button(ask_row, text='Ask about completed chapters')
+            ask_button.pack(side='left', padx=(6, 0))
             answer = tk.Text(ask, wrap='word', height=15, state='disabled')
             answer.pack(fill='both', expand=True)
 
@@ -1044,7 +1048,7 @@ class App(tk.Tk):
                             lambda text: self.write(answer, text),
                             refresh=False, status='Reading your completed chapters…')
             question_entry.bind('<Return>', self.guard(lambda e: send()))
-            ttk.Button(ask, text='Ask about completed chapters', command=self.guard(send)).pack(anchor='e', pady=5)
+            ask_button.configure(command=self.guard(send))
             actions = ttk.Frame(ask)
             actions.pack(fill='x')
             for label, prompt in [('Recap', 'Recap so far'), ("Who's who", 'Describe the characters introduced so far'), ('Quiz me', 'Create 5 questions using only the supplied passages'), ('Explain passage', 'Explain this passage from completed chapters: ')]:
@@ -1053,7 +1057,7 @@ class App(tk.Tk):
                     question_entry.focus_set()
                     question_entry.icursor('end')
                 ttk.Button(actions, text=label, command=use_prompt).pack(side='left', padx=3)
-            ttk.Button(ask, text='Read answer aloud', command=self.guard(lambda: self.read_aloud(answer.get('1.0', 'end')))).pack(anchor='w', pady=5)
+            ttk.Button(actions, text='Read answer aloud', command=self.guard(lambda: self.read_aloud(answer.get('1.0', 'end')))).pack(side='left', padx=3)
 
     def write(self, widget, text):
         if widget.winfo_exists():
