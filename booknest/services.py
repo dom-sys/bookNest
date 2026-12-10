@@ -14,7 +14,7 @@ from .config import DEMOTE_WARNINGS, SUSPEND_WARNINGS, VIP_BOOKS, VIP_SPEND_CENT
 from .moderation import filter_comment, normalize
 from .security import Session
 from .authentication import AuthenticationMixin
-from .booktext import parse_chapters, read_book_text
+from .booktext import outline, parse_chapters, read_book_text
 from .storage import Store
 
 
@@ -548,8 +548,7 @@ class BookNest(AuthenticationMixin):
             if chapters is not None:
                 replaced = book.get('text')
                 book['text'] = text_file
-                book['chapters'] = [{'number': c['number'], 'title': c['title'],
-                                     'paragraph_count': len(c['paragraphs'])} for c in chapters]
+                book['chapters'] = outline(chapters)
             if not bid:
                 s['books'].append(book)
 
@@ -630,7 +629,7 @@ class BookNest(AuthenticationMixin):
         )
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)
-        return str(dest.relative_to(self.store.root))
+        return dest.relative_to(self.store.root).as_posix()   # '/' works on every OS
 
     @staticmethod
     def parse_chapters(text):

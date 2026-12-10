@@ -6,7 +6,7 @@ from pathlib import Path
 from booknest.ai import Assistant
 from booknest.booktext import parse_chapters
 from booknest.services import BookNest
-from booknest.seed import populate
+from booknest.seed import add_demo_assets, populate
 
 PROSE = ('The fog lay thick over the town while the lamps burned low and every window stayed dark, '
          'and nobody in the narrow street could say where the stranger had gone that night.')
@@ -138,6 +138,20 @@ class ReaderTests(unittest.TestCase):
             self.service.read_chapter(self.bid, 2)
         with self.assertRaises(ValueError):
             self.service.finish_chapter(self.bid, 2)
+
+
+class DemoAssetTests(unittest.TestCase):
+    def test_seed_gives_demo_books_bundled_covers_and_texts_once(self):
+        service = BookNest(Path(tempfile.mkdtemp()) / 'store')
+        populate(service)
+        self.assertEqual(add_demo_assets(service), 32)
+        books = {b['id']: b for b in service.store.snapshot()['books']}
+        self.assertTrue(all(b['cover'] and '\\' not in b['cover'] for b in books.values()))
+        self.assertEqual(sum(bool(b.get('text')) for b in books.values()), 14)
+        self.assertEqual(len(books['book-3']['chapters']), 12)          # Sherlock Holmes stories
+        self.assertEqual(add_demo_assets(service), 0)                    # Nothing left to fill in.
+        populate(service)
+        self.assertEqual(len(service.store.snapshot()['books']), 32)     # No duplicates on re-seed.
 
 
 if __name__ == '__main__':

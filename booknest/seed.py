@@ -1,4 +1,11 @@
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .booktext import outline, parse_chapters, read_book_text
+
+# Bundled demo assets, named by seed id: covers/book-N.jpg (Open Library) and
+# texts/book-N.txt (raw Project Gutenberg downloads of the public-domain titles).
+ASSETS = Path(__file__).resolve().parent / 'assets'
 
 BOOKS = [
     ('Pride and Prejudice', 'Jane Austen', 'Literature', 1813, '12.50',
@@ -66,6 +73,9 @@ BOOKS = [
     # Finance (priced at $200 to test the VIP spending rule: VIP needs MORE than $200)
     ('Rich Dad Poor Dad', 'Robert T. Kiyosaki', 'Personal Finance', 1997, '200.00',
      'Lessons on money and investing, framed through two contrasting father figures.'),
+    # A play in five acts; tests the parser on acts and scenes.
+    ('Peter Pan : or, The boy who would not grow up', 'J. M. Barrie', 'Fantasy', 1928, '15.59',
+     'A boy who refuses to grow up leads the Darling children away to the Never Land.'),
 ]
 
 
@@ -74,10 +84,11 @@ def populate(service):
     with service.store.transaction() as s:
         fresh = not s['books']
         existing = {b['id'] for b in s['books']}
+        titles = {b['title'] for b in s['books']}
         start = datetime(2026, 1, 1, tzinfo=timezone.utc)
         for n, (title, author, category, year, price, description) in enumerate(BOOKS, 1):
             bid = f'book-{n}'
-            if bid in existing:
+            if bid in existing or title in titles:
                 continue
             s['books'].append({
                 'id': bid, 'title': title, 'author': author, 'category': category,
@@ -94,3 +105,27 @@ def populate(service):
             })
         if fresh:
             s['taboo_words'] = [{'word': 'idiot'}, {'word': 'stupid'}]
+
+def add_demo_assets(service):
+    """Give demo books their bundled cover and full text. Returns how many books changed.
+
+    Only blanks are filled, so a cover or text the admin uploaded is never replaced.
+    Files are prepared first and the books are updated in one transaction.
+    """
+    updates = {}
+    for book in service.store.snapshot()['books']:
+        bid, change = book['id'], {}
+        cover = ASSETS / 'covers' / f'{bid}.jpg'
+        if not book.get('cover') and cover.exists():
+            change['cover'] = service._copy_asset(str(cover), 'covers')
+        text = ASSETS / 'texts' / f'{bid}.txt'
+        if not book.get('text') and text.exists():
+            chapters = parse_chapters(read_book_text(text))
+            change.update(text=service._save_text(chapters), chapters=outline(chapters))
+        if change:
+            updates[bid] = change
+    if updates:
+        with service.store.transaction() as s:
+            for book in s['books']:
+                book.update(updates.get(book['id'], {}))
+    return len(updates)

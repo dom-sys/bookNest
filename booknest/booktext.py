@@ -168,6 +168,12 @@ def parse_chapters(text):
             for n, c in enumerate(chapters, 1)]
 
 
+def outline(chapters):
+    """What the store keeps per chapter; the paragraphs stay in the book's text file."""
+    return [{'number': c['number'], 'title': c['title'], 'paragraph_count': len(c['paragraphs'])}
+            for c in chapters]
+
+
 def read_book_text(path):
     """Read a text file as UTF-8, falling back to Windows-1252 for older downloads."""
     from pathlib import Path
