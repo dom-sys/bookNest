@@ -1,4 +1,5 @@
-"""Explicit defaults for requirements left undefined by the proposal."""
+
+"""Explicit defaults for requirements"""
 IDLE_SECONDS = 15 * 60
 DEMOTE_WARNINGS = 3
 SUSPEND_WARNINGS = 3
