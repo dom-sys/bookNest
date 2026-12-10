@@ -1,4 +1,6 @@
-
+import shutil
+import threading
+import time
 from pathlib import Path
 import json
 import shutil
@@ -10,6 +12,8 @@ class FaceIdentity:
     def __init__(self, root):
         self.root = Path(root) / 'biometrics'
         self.root.mkdir(exist_ok=True)
+        self.preview = None              
+        self.cancel = threading.Event() 
 
     def _cv(self):
         try:
@@ -27,6 +31,7 @@ class FaceIdentity:
         if not camera.isOpened():
             camera.release()
             raise ValueError('Cannot open webcam. Check camera access and close other camera apps.')
+        self.cancel.clear()
         samples, positions = [], []
         start = time.monotonic()
         last = start
@@ -46,10 +51,11 @@ class FaceIdentity:
                         samples.append(crop)
                         positions.append((x+w/2) / frame.shape[1])
                         last = time.monotonic()
-                cv.putText(frame, 'Move gently left/right; look up/down. ESC cancels.', (10, 30), cv.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 255), 1)
+                cv.putText(frame, 'Move gently left/right; look up/down.', (10, 30), cv.FONT_HERSHEY_SIMPLEX, .5, (255, 255, 255), 1)
                 cv.putText(frame, f'Usable samples: {len(samples)}', (10, 55), cv.FONT_HERSHEY_SIMPLEX, .6, (255, 255, 255), 1)
-                cv.imshow(window, frame)
-                if cv.waitKey(1) & 0xff == 27:
+                if self.preview:
+                    self.preview(cv.cvtColor(frame, cv.COLOR_BGR2RGB), window)
+                if self.cancel.is_set():
                     raise ValueError('Camera capture cancelled.')
                 needed = 30 if enrollment else 10
                 if len(samples) >= needed and max(positions)-min(positions) >= .035:
@@ -61,7 +67,8 @@ class FaceIdentity:
             return samples
         finally:
             camera.release()
-            cv.destroyAllWindows()
+            if self.preview:
+                self.preview(None, window)  # close the preview cause i dont wanna see me bro
 
     def enroll(self, uid):
         samples = self._capture(True)
