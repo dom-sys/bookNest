@@ -9,7 +9,7 @@ import re
 import shutil
 import uuid
 
-from .config import DEMOTE_WARNINGS, SUSPEND_WARNINGS
+from .config import DEMOTE_WARNINGS, SUSPEND_WARNINGS, VIP_BOOKS, VIP_SPEND_CENTS
 from .moderation import filter_comment, normalize
 from .security import Session
 from .authentication import AuthenticationMixin
@@ -374,8 +374,8 @@ class BookNest(AuthenticationMixin):
                 user['role'] == 'RC'
                 and user['warnings'] < DEMOTE_WARNINGS
                 and (
-                    user['purchases'] > 3
-                    or user['spent'] > 20000
+                    user['purchases'] > VIP_BOOKS
+                    or user['spent'] > VIP_SPEND_CENTS
                 )
             )
             if promoted:
