@@ -79,6 +79,9 @@ class App(tk.Tk):
         self.make_catalog()
         self.make_chat()
         self.make_admin()
+        self._camera = None
+        self._camera_frame = None
+        self.svc.face.preview = self.camera_frame
         self.refresh()
         # Timers
         # One wheel handler for the whole app: Home scrolls from anywhere over it.
@@ -314,7 +317,7 @@ class App(tk.Tk):
                 kind, data = self.messages.get_nowait()
                 try:
                     self._handle_message(kind, data)
-                except Exception as exc:  # Never let one bad callback stop the loop.
+                except Exception as exc: 
                     messagebox.showerror('BookNest', str(exc), parent=self)
         except queue.Empty:
             pass
@@ -329,7 +332,7 @@ class App(tk.Tk):
             try:
                 answer.append(messagebox.askyesno('Confirm identity', f'Is this you: {name}?\nRecognition distance: {distance:.1f}', parent=self))
             finally:
-                event.set()  # Always release the waiting login thread.
+                event.set()  # release the waiting login thread
         else:
             self.busy = False
             self.status.set('Ready')
@@ -345,7 +348,6 @@ class App(tk.Tk):
 
 # Accesibility feature and activity monitors
     def idle_check(self):
-        # Reading identity here would refresh the session; inspect idle time separately.
         import time
         from .config import IDLE_SECONDS
         if not self.busy and self.svc.session._user_id and time.monotonic() - self.svc.session.touched > IDLE_SECONDS:
@@ -384,6 +386,55 @@ class App(tk.Tk):
                     messagebox.showerror('BookNest', str(exc), parent=self)
                     self.after(200, self.first_run)
 
+    def camera_frame(self, frame, title):
+        """Called by FaceIdentity on the camera thread for every frame (None = finished)."""
+        if frame is None:
+            self.messages.put(('call', self.close_camera))
+            return
+        if self._camera is None and self._camera_frame is None:
+            self.messages.put(('call', lambda: self.open_camera(title)))
+        self._camera_frame = frame 
+
+    def open_camera(self, title):
+        if self._camera is not None:
+            return
+        window = tk.Toplevel(self)
+        window.title(title)
+        window.transient(self)
+        window.resizable(False, False)
+        ttk.Label(window, text='Move gently left/right and look up/down until it finishes.',
+                  padding=(12, 10, 12, 4)).pack(anchor='w')
+        picture = ttk.Label(window)
+        picture.pack(padx=12)
+        ttk.Button(window, text='Cancel', command=self.svc.face.cancel.set).pack(pady=10)
+        window.protocol('WM_DELETE_WINDOW', self.svc.face.cancel.set)
+        self._camera = (window, picture)
+        self.show_camera_frame()
+
+    def show_camera_frame(self):
+        if self._camera is None:
+            return
+        window, picture = self._camera
+        if not window.winfo_exists():  # closed elsewhere i.e refreshing the page
+            self._camera = None
+            return
+        frame = self._camera_frame
+        if frame is not None:
+            from PIL import Image, ImageTk
+            image = Image.fromarray(frame)
+            image.thumbnail((640, 480))
+            photo = ImageTk.PhotoImage(image, master=window)
+            picture.configure(image=photo)
+            picture.image = photo  # keep a reference or Tk shows absolutely f nothing
+        window.after(40, self.show_camera_frame)
+
+    def close_camera(self):
+        if self._camera is not None and self._camera[0].winfo_exists():
+            self._camera[0].destroy()
+        self._camera = None
+        self._camera_frame = None
+    
+
     def clear(self, frame):
         for child in frame.winfo_children():
             child.destroy()
@@ -392,7 +443,7 @@ class App(tk.Tk):
     def register(self):
         values = self.form('Join BookNest', [('username', 'Username', ''), ('name', 'Display name', ''), ('deposit', 'Opening deposit ($)', '25.00')])
         if values:
-            messagebox.showinfo('Face enrollment', 'Your face images will be stored only on this computer.\nMove gently left/right and look up/down during capture.\nContinue only if you consent. ESC cancels.', parent=self)
+            messagebox.showinfo('Face enrollment', 'Your face images will be stored only on this computer.\nMove gently left/right and look up/down during capture.\nContinue only if you consent. Cancel in the camera window to stop.', parent=self)
             self.worker(lambda: self.svc.register(values['username'], values['name'], values['deposit']))
 
     def login(self):
@@ -1053,8 +1104,12 @@ class App(tk.Tk):
             progress = tk.IntVar(value=self.ai.progress(bid))
             tk.Scale(ask, variable=progress, from_=0, to=len(book['chapters']), orient='horizontal', resolution=1).pack(fill='x')
             question = tk.StringVar()
-            question_entry = ttk.Entry(ask, textvariable=question)
-            question_entry.pack(fill='x', pady=8)
+            ask_row = ttk.Frame(ask)
+            ask_row.pack(fill='x', pady=8)
+            question_entry = ttk.Entry(ask_row, textvariable=question)
+            question_entry.pack(side='left', fill='x', expand=True)
+            ask_button = ttk.Button(ask_row, text='Ask about completed chapters')
+            ask_button.pack(side='left', padx=(6, 0))
             answer = tk.Text(ask, wrap='word', height=15, state='disabled')
             answer.pack(fill='both', expand=True)
 
@@ -1066,7 +1121,7 @@ class App(tk.Tk):
                             lambda text: self.write(answer, text),
                             refresh=False, status='Reading your completed chapters…')
             question_entry.bind('<Return>', self.guard(lambda e: send()))
-            ttk.Button(ask, text='Ask about completed chapters', command=self.guard(send)).pack(anchor='e', pady=5)
+            ask_button.configure(command=self.guard(send))
             actions = ttk.Frame(ask)
             actions.pack(fill='x')
             for label, prompt in [('Recap', 'Recap so far'), ("Who's who", 'Describe the characters introduced so far'), ('Quiz me', 'Create 5 questions using only the supplied passages'), ('Explain passage', 'Explain this passage from completed chapters: ')]:
@@ -1075,7 +1130,7 @@ class App(tk.Tk):
                     question_entry.focus_set()
                     question_entry.icursor('end')
                 ttk.Button(actions, text=label, command=use_prompt).pack(side='left', padx=3)
-            ttk.Button(ask, text='Read answer aloud', command=self.guard(lambda: self.read_aloud(answer.get('1.0', 'end')))).pack(anchor='w', pady=5)
+            ttk.Button(actions, text='Read answer aloud', command=self.guard(lambda: self.read_aloud(answer.get('1.0', 'end')))).pack(side='left', padx=3)
 
             reader = ttk.Frame(tabs, padding=(12, 10))
             tabs.insert(1, reader, text='Read')
