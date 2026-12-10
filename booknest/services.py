@@ -420,15 +420,14 @@ class BookNest(AuthenticationMixin):
                 })
                 if user:
                     user['warnings'] += 1
-                    if user['role'] != 'SU':
-                        if user['warnings'] >= SUSPEND_WARNINGS:
-                            user.update(
-                                status='Suspended',
-                                suspension_reason='warnings',
-                            )
-                            self.session.logout()
-                        elif user['warnings'] >= DEMOTE_WARNINGS:
-                            user['role'] = 'RC'
+                    if user['role'] == 'VC' and user['warnings'] >= DEMOTE_WARNINGS:
+                        user['role'] = 'RC'
+                    elif user['role'] == 'RC' and user['warnings'] >= SUSPEND_WARNINGS:
+                        user.update(
+                            status='Suspended',
+                            suspension_reason='warnings',
+                        )
+                        self.session.logout()
                 else:
                     # Visitor strikes are recorded per session.
                     pass
